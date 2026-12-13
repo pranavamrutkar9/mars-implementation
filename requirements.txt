@@ -1,0 +1,24 @@
+# LangChain framework, LCEL, Runnables, agents, and orchestration
+langchain
+langchain-core
+langchain-classic
+
+# Google Gemini integration
+langchain-google-genai
+google-genai
+
+# Groq integration
+langchain-groq
+
+# Tavily web search tool
+langchain-tavily
+tavily-python
+
+# BeautifulSoup web scraping and HTML parsing
+beautifulsoup4
+requests
+lxml
+
+# Environment variables and data validation
+python-dotenv
+pydantic
