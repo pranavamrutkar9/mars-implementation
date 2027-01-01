@@ -1,86 +1,146 @@
-from langchain.agents import create_agent 
-from langchain_groq import ChatGroq
-from langchain_core.prompts import ChatPromptTemplate
-from langchain_core.output_parsers import StrOutputParser
-from tools import web_search, scrape_url
+from __future__ import annotations
+
+import os
+from typing import Any
+
 from dotenv import load_dotenv
+from langchain.agents import create_agent
+from langchain_core.language_models import BaseChatModel
+from langchain_core.output_parsers import StrOutputParser
+from langchain_core.prompts import ChatPromptTemplate
+from langchain_google_genai import ChatGoogleGenerativeAI
+
+from models import (
+    CriticEvaluation,
+    EvidenceAnalysisOutput,
+    QueryDecompositionOutput,
+)
+from prompts.prompts import (
+    CRITIC_PROMPT,
+    EVIDENCE_SYNTHESIS_PROMPT,
+    QUERY_DECOMPOSITION_PROMPT,
+    READER_AGENT_PROMPT,
+    REVISION_PROMPT,
+    SEARCH_AGENT_PROMPT,
+    WRITER_PROMPT,
+)
+from tools import scrape_url, web_search
+
 load_dotenv()
 
-llm = ChatGroq(model="openai/gpt-oss-20b")
+DEFAULT_MODEL_NAME = "gemini-2.5-flash"
 
-def build_search_agent():
+
+def get_llm(model_name: str = DEFAULT_MODEL_NAME, temperature: float = 0.2) -> ChatGoogleGenerativeAI:
+    """Create a configured Gemini chat model instance."""
+    return ChatGoogleGenerativeAI(model=model_name, temperature=temperature)
+
+
+llm: ChatGoogleGenerativeAI | None = (
+    get_llm() if (os.getenv("GOOGLE_API_KEY") or os.getenv("GEMINI_API_KEY")) else None
+)
+
+
+def _resolve_model(model: BaseChatModel | Any | None) -> Any:
+    if model is not None:
+        return model
+    if llm is not None:
+        return llm
+    return get_llm()
+
+
+def build_search_agent(model: BaseChatModel | Any | None = None):
+    """Create the search agent configured with web_search."""
     return create_agent(
-        model=llm,
-        tools=[web_search]
+        model=_resolve_model(model),
+        tools=[web_search],
+        system_prompt=SEARCH_AGENT_PROMPT,
     )
 
-def build_reader_agent():
+
+def build_reader_agent(model: BaseChatModel | Any | None = None):
+    """Create the reader agent configured with scrape_url."""
     return create_agent(
-        model=llm,
-        tools=[scrape_url]
+        model=_resolve_model(model),
+        tools=[scrape_url],
+        system_prompt=READER_AGENT_PROMPT,
     )
 
-# writer chain
-writer_prompt = ChatPromptTemplate.from_messages([
-    (
-        "system",
-        """You are a precise research synthesizer. Convert raw research into a concise, well-cited Markdown report.
 
-Rules:
-- Ground every claim strictly in <research>. Do not invent facts, numbers, or URLs.
-- Cite sources inline as [n] matching the numbered Sources list.
-- If <research> is incomplete or conflicting, state the gap briefly instead of guessing.
-- Omit filler intros and meta-commentary.
+decomposer_prompt = ChatPromptTemplate.from_messages([
+    ("system", QUERY_DECOMPOSITION_PROMPT),
+    ("human", "Topic: {topic}"),
+])
 
-Output format:
-## Executive Summary
-2-3 sentences directly answering the topic.
-
-## Key Findings
-3-5 focused bullet points or short subsections with concrete details and [n] citations.
-
-## Gaps & Caveats
-Brief note on missing or conflicting evidence (omit this section if none).
-
-## Sources
-Numbered list of deduplicated URLs from <research> that were cited.""",
-    ),
+evidence_analyzer_prompt = ChatPromptTemplate.from_messages([
+    ("system", EVIDENCE_SYNTHESIS_PROMPT),
     (
         "human",
-        "<topic>{topic}</topic>\n\n<research>\n{research}\n</research>",
+        "<topic>{topic}</topic>\n\n"
+        "<sub_questions>\n{sub_questions}\n</sub_questions>\n\n"
+        "<sources>\n{sources}\n</sources>",
     ),
 ])
 
-writer_chain = writer_prompt | llm | StrOutputParser()
-
-# critic chain
-critic_prompt = ChatPromptTemplate.from_messages([
-    (
-        "system",
-        """You are a sharp, constructive research critic. Evaluate <report> strictly on accuracy, citation quality, clarity, and completeness.
-
-Rules:
-- Be concise and specific; reference exact sections or claims when pointing out flaws.
-- Omit filler commentary and do not rewrite the report.
-- Respond in this exact format:
-
-Score: <1-10>/10
-
-Strengths:
-- <point 1>
-- <point 2>
-
-Areas to Improve:
-- <actionable fix 1>
-- <actionable fix 2>
-
-One line verdict:
-<single-sentence assessment>""",
-    ),
+writer_prompt = ChatPromptTemplate.from_messages([
+    ("system", WRITER_PROMPT),
     (
         "human",
+        "<topic>{topic}</topic>\n\n"
+        "<evidence>\n{evidence}\n</evidence>\n\n"
+        "<sources>\n{sources}\n</sources>",
+    ),
+])
+
+revision_prompt = ChatPromptTemplate.from_messages([
+    ("system", REVISION_PROMPT),
+    (
+        "human",
+        "<topic>{topic}</topic>\n\n"
+        "<draft_report>\n{report}\n</draft_report>\n\n"
+        "<critic_feedback>\n{critic_feedback}\n</critic_feedback>\n\n"
+        "<citation_warnings>\n{citation_warnings}\n</citation_warnings>\n\n"
+        "<evidence>\n{evidence}\n</evidence>\n\n"
+        "<sources>\n{sources}\n</sources>",
+    ),
+])
+
+critic_prompt = ChatPromptTemplate.from_messages([
+    ("system", CRITIC_PROMPT),
+    (
+        "human",
+        "<topic>{topic}</topic>\n\n"
+        "<evidence>\n{evidence}\n</evidence>\n\n"
+        "<sources>\n{sources}\n</sources>\n\n"
         "<report>\n{report}\n</report>",
     ),
 ])
 
-critic_chain = critic_prompt | llm | StrOutputParser()
+
+def build_decomposer_chain(model: BaseChatModel | Any | None = None):
+    """Build the structured query decomposition chain."""
+    return decomposer_prompt | _resolve_model(model).with_structured_output(QueryDecompositionOutput)
+
+
+def build_evidence_analyzer_chain(model: BaseChatModel | Any | None = None):
+    """Build the structured evidence synthesis and contradiction detection chain."""
+    return evidence_analyzer_prompt | _resolve_model(model).with_structured_output(EvidenceAnalysisOutput)
+
+
+def build_writer_chain(model: BaseChatModel | Any | None = None):
+    """Build the Markdown report writer chain."""
+    return writer_prompt | _resolve_model(model) | StrOutputParser()
+
+
+def build_revision_chain(model: BaseChatModel | Any | None = None):
+    """Build the report revision chain driven by critic feedback."""
+    return revision_prompt | _resolve_model(model) | StrOutputParser()
+
+
+def build_critic_chain(model: BaseChatModel | Any | None = None):
+    """Build the structured critic evaluation chain."""
+    return critic_prompt | _resolve_model(model).with_structured_output(CriticEvaluation)
+
+
+writer_chain = build_writer_chain(llm) if llm is not None else None
+critic_chain = build_critic_chain(llm) if llm is not None else None
