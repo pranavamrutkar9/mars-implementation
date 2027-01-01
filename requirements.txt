@@ -1,24 +1,26 @@
-# LangChain framework, LCEL, Runnables, agents, and orchestration
-langchain
-langchain-core
-langchain-classic
+# LangChain framework and core runnables
+langchain==1.6.0
+langchain-core==1.9.4
 
 # Google Gemini integration
-langchain-google-genai
-google-genai
+langchain-google-genai==4.6.0
+google-genai==3.9.0
 
-# Groq integration
-langchain-groq
+# Web search and scraping
+tavily-python==0.8.5
+beautifulsoup4==4.15.0
+requests==2.34.2
+lxml==6.2.1
 
-# Tavily web search tool
-langchain-tavily
-tavily-python
+# Configuration, validation, and CLI formatting
+python-dotenv==1.2.4
+pydantic==2.14.4
+rich==15.0.0
 
-# BeautifulSoup web scraping and HTML parsing
-beautifulsoup4
-requests
-lxml
+# Web UI and document exports
+streamlit==1.68.0
+fpdf2==2.9.0
+python-docx==1.2.0
 
-# Environment variables and data validation
-python-dotenv
-pydantic
+# Testing
+pytest==9.2.0
